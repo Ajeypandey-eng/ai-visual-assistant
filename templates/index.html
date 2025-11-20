@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AI Visual Assistant</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --primary-color: #3b82f6;
+            --glass-bg: rgba(30, 30, 30, 0.6);
+            --glass-border: rgba(255, 255, 255, 0.1);
+            --text-color: #ffffff;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #000;
+            color: var(--text-color);
+            margin: 0;
+            height: 100vh;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* Video Layer */
+        #video-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            pointer-events: none;
+        }
+
+        /* UI Layer */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 2;
+            pointer-events: none;
+            /* Let clicks pass through to video if needed */
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        /* Header */
+        header {
+            padding: 20px;
+            background: linear-gradient(180deg, rgba(0, 0, 0, 0.8) 0%, rgba(0, 0, 0, 0) 100%);
+            text-align: center;
+            font-weight: 600;
+            font-size: 18px;
+            letter-spacing: 0.5px;
+            text-shadow: 0 2px 4px rgba(0, 0, 0, 0.5);
+        }
+
+        /* Debug Info (Top Left) */
+        #debug-info {
+            position: absolute;
+            top: 60px;
+            left: 20px;
+            font-size: 14px;
+            color: rgba(255, 255, 255, 0.8);
+            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+            pointer-events: none;
+        }
+
+        /* Controls (Bottom) */
+        #controls-container {
+            pointer-events: auto;
+            padding: 20px;
+            padding-bottom: 40px;
+            /* Moved up as requested */
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 15px;
+            background: linear-gradient(0deg, rgba(0, 0, 0, 0.9) 0%, rgba(0, 0, 0, 0) 100%);
+        }
+
+        #status {
+            font-size: 13px;
+            color: rgba(255, 255, 255, 0.6);
+            margin-bottom: 5px;
+        }
+
+        .button-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+            width: 100%;
+            max-width: 400px;
+        }
+
+        button {
+            background: var(--glass-bg);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            border: 1px solid var(--glass-border);
+            color: white;
+            padding: 12px;
+            border-radius: 12px;
+            font-size: 14px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+        }
+
+        button:active {
+            transform: scale(0.95);
+        }
+
+        button.active {
+            background: var(--primary-color);
+            border-color: var(--primary-color);
+            box-shadow: 0 0 15px rgba(59, 130, 246, 0.4);
+        }
+
+        #btn-start {
+            width: 100%;
+            max-width: 200px;
+            padding: 15px;
+            font-size: 16px;
+            font-weight: 600;
+            background: #22c55e;
+            /* Green start button */
+            border: none;
+        }
+
+        #btn-start.stop {
+            background: #ef4444;
+            /* Red stop button */
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="video-container">
+        <video id="video" autoplay playsinline muted></video>
+        <canvas id="overlay"></canvas>
+    </div>
+
+    <div id="ui-layer">
+        <header>AI Assistant</header>
+        <div id="debug-info"></div>
+
+        <div id="controls-container">
+            <div id="status">Ready to connect</div>
+
+            <div class="button-grid">
+                <button id="btn-ocr">
+                    <span>📝</span>
+                    <span>OCR</span>
+                </button>
+                <button id="btn-caption">
+                    <span>🖼️</span>
+                    <span>Caption</span>
+                </button>
+                <button id="btn-depth">
+                    <span>⚠️</span>
+                    <span>Depth</span>
+                </button>
+            </div>
+
+            <button id="btn-start">Start Camera</button>
+        </div>
+    </div>
+
+    <script>
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('overlay');
+        const ctx = canvas.getContext('2d');
+        const debugInfo = document.getElementById('debug-info');
+        const statusDiv = document.getElementById('status');
+
+        const btnStart = document.getElementById('btn-start');
+        const btnOcr = document.getElementById('btn-ocr');
+        const btnCaption = document.getElementById('btn-caption');
+        const btnDepth = document.getElementById('btn-depth');
+
+        let ws = null;
+        let stream = null;
+        let intervalId = null;
+        let isRunning = false;
+
+        // Config state
+        const config = {
+            enable_ocr: true,
+            enable_caption: false,
+            enable_depth: false
+        };
+
+        // Toggle buttons
+        function updateButtons() {
+            btnOcr.classList.toggle('active', config.enable_ocr);
+            btnCaption.classList.toggle('active', config.enable_caption);
+            btnDepth.classList.toggle('active', config.enable_depth);
+        }
+
+        btnOcr.onclick = () => { config.enable_ocr = !config.enable_ocr; updateButtons(); sendConfig(); };
+        btnCaption.onclick = () => { config.enable_caption = !config.enable_caption; updateButtons(); sendConfig(); };
+        btnDepth.onclick = () => { config.enable_depth = !config.enable_depth; updateButtons(); sendConfig(); };
+
+        updateButtons();
+
+        function sendConfig() {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ config: config }));
+            }
+        }
+
+        btnStart.onclick = async () => {
+            if (isRunning) {
+                stop();
+            } else {
+                await start();
+            }
+        };
+
+        async function start() {
+            try {
+                statusDiv.textContent = "Requesting camera...";
+                stream = await navigator.mediaDevices.getUserMedia({
+                    video: {
+                        facingMode: 'environment',
+                        width: { ideal: 640 },
+                        height: { ideal: 480 }
+                    },
+                    audio: false
+                });
+                video.srcObject = stream;
+                await video.play();
+
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+
+                statusDiv.textContent = "Connecting...";
+                const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+                ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+
+                ws.onopen = () => {
+                    statusDiv.textContent = "Connected • Streaming";
+                    isRunning = true;
+                    btnStart.textContent = "Stop Camera";
+                    btnStart.classList.add('stop');
+                    sendConfig();
+                    startFrameLoop();
+                };
+
+                ws.onmessage = (event) => {
+                    const data = JSON.parse(event.data);
+                    handleResults(data);
+                };
+
+                ws.onclose = () => {
+                    statusDiv.textContent = "Disconnected";
+                    stop();
+                };
+
+                ws.onerror = (e) => {
+                    console.error(e);
+                    statusDiv.textContent = "Connection error";
+                };
+
+            } catch (e) {
+                console.error(e);
+                statusDiv.textContent = "Error: " + e.message;
+                alert("Camera access failed: " + e.message);
+            }
+        }
+
+        function stop() {
+            isRunning = false;
+            if (stream) {
+                stream.getTracks().forEach(track => track.stop());
+                stream = null;
+            }
+            if (ws) {
+                ws.close();
+                ws = null;
+            }
+            if (intervalId) {
+                clearInterval(intervalId);
+                intervalId = null;
+            }
+            btnStart.textContent = "Start Camera";
+            btnStart.classList.remove('stop');
+            statusDiv.textContent = "Ready to connect";
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            debugInfo.textContent = "";
+        }
+
+        function startFrameLoop() {
+            const tempCanvas = document.createElement('canvas');
+            const tempCtx = tempCanvas.getContext('2d');
+
+            // Send frames at ~5 FPS
+            intervalId = setInterval(() => {
+                if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+                if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+                    canvas.width = video.videoWidth;
+                    canvas.height = video.videoHeight;
+                }
+
+                // OPTIMIZATION: Resize to max 480px width
+                const targetWidth = 480;
+                const scale = Math.min(1.0, targetWidth / video.videoWidth);
+
+                tempCanvas.width = video.videoWidth * scale;
+                tempCanvas.height = video.videoHeight * scale;
+
+                tempCtx.drawImage(video, 0, 0, tempCanvas.width, tempCanvas.height);
+
+                // OPTIMIZATION: Lower JPEG quality to 0.5
+                const dataUrl = tempCanvas.toDataURL('image/jpeg', 0.5);
+
+                ws.send(JSON.stringify({ image: dataUrl }));
+
+            }, 200);
+        }
+
+        function handleResults(data) {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (data.objects) {
+                ctx.strokeStyle = '#00FF00';
+                ctx.lineWidth = 3;
+                ctx.font = 'bold 18px Inter';
+                ctx.fillStyle = '#00FF00';
+
+                data.objects.forEach(obj => {
+                    const [label, conf, bbox] = obj;
+                    const [x1, y1, x2, y2] = bbox;
+
+                    // Scale back to display size
+                    // We sent a scaled down image, but the server returns coords relative to THAT image.
+                    // We need to map ServerW -> CanvasW.
+
+                    // Recalculate the scale we used to send
+                    const targetWidth = 480;
+                    const sentScale = Math.min(1.0, targetWidth / video.videoWidth);
+                    const sentW = video.videoWidth * sentScale;
+                    const sentH = video.videoHeight * sentScale;
+
+                    const sx = canvas.width / sentW;
+                    const sy = canvas.height / sentH;
+
+                    ctx.strokeRect(x1 * sx, y1 * sy, (x2 - x1) * sx, (y2 - y1) * sy);
+                    ctx.fillText(`${label} ${Math.round(conf * 100)}%`, x1 * sx, (y1 * sy) - 10);
+                });
+            }
+
+            if (data.speech) {
+                speak(data.speech);
+            }
+
+            let info = [];
+            if (data.ocr && data.ocr.length > 0) info.push(`📝 ${data.ocr[0]}`);
+            if (data.caption) info.push(`🖼️ ${data.caption}`);
+            if (data.depth_warning) info.push(`⚠️ Object Close!`);
+
+            debugInfo.innerHTML = info.join('<br>');
+        }
+
+        let lastSpoken = "";
+        let lastSpeakTime = 0;
+
+        function speak(text) {
+            if (!window.speechSynthesis) return;
+
+            // Prevent repeating the exact same phrase too quickly (debounce 2s)
+            const now = Date.now();
+            if (text === lastSpoken && (now - lastSpeakTime < 2000)) {
+                return;
+            }
+
+            // If we have a NEW message that is different from what's currently being said,
+            // we should interrupt the old one to be responsive.
+            if (window.speechSynthesis.speaking) {
+                // If it's a new, different message, cancel the old one.
+                if (text !== lastSpoken) {
+                    window.speechSynthesis.cancel();
+                } else {
+                    // If it's the same message and we are already speaking it, just return.
+                    return;
+                }
+            }
+
+            const ut = new SpeechSynthesisUtterance(text);
+            // Optional: Adjust rate/pitch if needed
+            // ut.rate = 1.1; 
+
+            ut.onstart = () => {
+                lastSpoken = text;
+                lastSpeakTime = Date.now();
+            };
+
+            window.speechSynthesis.speak(ut);
+        }
+    </script>
+
+</body>
+
+</html>

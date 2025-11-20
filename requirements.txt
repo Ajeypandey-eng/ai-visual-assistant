@@ -1,0 +1,14 @@
+fastapi
+uvicorn
+websockets
+python-multipart
+jinja2
+opencv-python
+ultralytics
+easyocr
+transformers
+timm
+pyttsx3
+torch
+torchvision
+torchaudio
